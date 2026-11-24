@@ -1,0 +1,198 @@
+"""Compress text (or a small file) and render it as one or more QR codes.
+
+Each QR code carries a small machine-readable header so a receiver
+(scanning the codes in any order, via a keyboard-emulating scanner)
+can reassemble and decompress the original text or file:
+
+    QRD1|<session>|<flag>|<kind>|<index>|<total>|<name>|<base64-chunk>
+
+- session: 6 hex chars identifying this batch, so chunks from
+  different runs are never mixed together.
+- flag: 'D' = raw-DEFLATE-compressed then base64; 'P' = plain, base64 only
+  (used automatically when compression would not shrink the data).
+- kind: 'T' = text (receiver decodes the reassembled bytes as UTF-8 and
+  shows it); 'F' = file (receiver offers it as a binary download).
+- index/total: 1-based chunk position and chunk count.
+- name: base64 of the original filename, UTF-8 encoded; empty for text.
+
+Raw DEFLATE (zlib with no header/trailer, wbits=-15) is used rather than
+brotli or zlib-wrapped DEFLATE: the receiver is a browser-based web app,
+and the standard `DecompressionStream('deflate-raw')` Web API decodes
+exactly this format natively, with zero server-side dependencies or
+external libraries. Brotli compresses ~20-35% smaller but isn't one of
+the formats DecompressionStream supports, so it would need a JS decoder
+library shipped to the client -- not worth it for a receiver that should
+work by just opening a page.
+"""
+
+import base64
+import uuid
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import qrcode
+from qrcode.constants import ERROR_CORRECT_L, ERROR_CORRECT_M, ERROR_CORRECT_Q, ERROR_CORRECT_H
+from PIL import Image, ImageDraw, ImageFont
+
+PROTOCOL = "QRD1"
+EC_LEVELS = {"L": ERROR_CORRECT_L, "M": ERROR_CORRECT_M, "Q": ERROR_CORRECT_Q, "H": ERROR_CORRECT_H}
+
+# 300 base64 chars/chunk keeps codes around QR version 10 (57x57 modules) at
+# EC level M -- dense enough to be efficient, sparse enough to reliably
+# scan off a monitor (higher versions suffer from screen moire/pixel-grid
+# interference with handheld imagers).
+DEFAULT_CHUNK_SIZE = 300
+
+# A QR-code file transfer is scan-by-scan, so it only makes sense for small
+# files. 200KB already needs ~900 codes at the default chunk size; anything
+# bigger belongs on a USB drive or a real network transfer.
+MAX_FILE_BYTES = 200 * 1024
+WARN_FILE_BYTES = 40 * 1024
+
+
+@dataclass
+class QRBatch:
+    session: str
+    flag: str  # 'D' (deflate-compressed) or 'P' (plain)
+    kind: str  # 'T' (text) or 'F' (file)
+    total: int
+    original_bytes: int
+    payload_bytes: int
+    filename: str = ""
+    images: list = field(default_factory=list)
+    filenames: list = field(default_factory=list)
+
+
+COMPRESS_MODES = ("auto", "on", "off")
+
+
+def _compress_bytes(raw: bytes, compress: str) -> tuple[str, str]:
+    if compress not in COMPRESS_MODES:
+        raise ValueError(f"未知压缩模式: {compress}")
+
+    if compress == "off":
+        return "P", base64.b64encode(raw).decode("ascii")
+
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -15)  # raw deflate, no zlib/gzip wrapper
+    compressed = compressor.compress(raw) + compressor.flush()
+    if compress == "on" or len(compressed) < len(raw):
+        return "D", base64.b64encode(compressed).decode("ascii")
+    return "P", base64.b64encode(raw).decode("ascii")
+
+
+def encode_payload(text: str, compress: str = "auto") -> tuple[str, str]:
+    return _compress_bytes(text.encode("utf-8"), compress)
+
+
+def chunk_string(s: str, size: int) -> list[str]:
+    if not s:
+        return [""]
+    return [s[i : i + size] for i in range(0, len(s), size)]
+
+
+def build_qr_image(data: str, ec_level: str, box_size: int, border: int) -> Image.Image:
+    qr = qrcode.QRCode(
+        error_correction=EC_LEVELS[ec_level],
+        box_size=box_size,
+        border=border,
+    )
+    qr.add_data(data)
+    qr.make(fit=True)
+    return qr.make_image(fill_color="black", back_color="white").convert("RGB")
+
+
+def add_caption(img: Image.Image, caption: str) -> Image.Image:
+    font = ImageFont.load_default()
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), caption, font=font)
+    text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad = 10
+    canvas = Image.new("RGB", (img.width, img.height + text_h + pad * 2), "white")
+    canvas.paste(img, (0, 0))
+    draw = ImageDraw.Draw(canvas)
+    draw.text(((img.width - text_w) / 2, img.height + pad), caption, fill="black", font=font)
+    return canvas
+
+
+def _build_batch(
+    raw: bytes,
+    kind: str,
+    filename: str,
+    chunk_size: int,
+    ec_level: str,
+    box_size: int,
+    border: int,
+    compress: str,
+) -> QRBatch:
+    if ec_level not in EC_LEVELS:
+        raise ValueError(f"未知纠错等级: {ec_level}")
+
+    flag, payload_b64 = _compress_bytes(raw, compress)
+    name_b64 = base64.b64encode(filename.encode("utf-8")).decode("ascii") if filename else ""
+    chunks = chunk_string(payload_b64, chunk_size)
+    total = len(chunks)
+    session = uuid.uuid4().hex[:6]
+
+    images, filenames = [], []
+    for idx, chunk in enumerate(chunks, start=1):
+        line = f"{PROTOCOL}|{session}|{flag}|{kind}|{idx}|{total}|{name_b64}|{chunk}"
+        img = build_qr_image(line, ec_level, box_size, border)
+        label = f"file: {filename}" if kind == "F" else ("compressed" if flag == "D" else "plain")
+        caption = f"{session}  {idx}/{total}  ({label})"
+        images.append(add_caption(img, caption))
+        filenames.append(f"{session}_{idx:03d}_of_{total:03d}.png")
+
+    payload_len = len(base64.b64decode(payload_b64))
+    return QRBatch(
+        session=session,
+        flag=flag,
+        kind=kind,
+        total=total,
+        original_bytes=len(raw),
+        payload_bytes=payload_len,
+        filename=filename,
+        images=images,
+        filenames=filenames,
+    )
+
+
+def generate_batch(
+    text: str,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    ec_level: str = "M",
+    box_size: int = 8,
+    border: int = 4,
+    compress: str = "auto",
+) -> QRBatch:
+    if not text.strip():
+        raise ValueError("输入文本为空")
+    return _build_batch(text.encode("utf-8"), "T", "", chunk_size, ec_level, box_size, border, compress)
+
+
+def generate_file_batch(
+    file_path,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    ec_level: str = "M",
+    box_size: int = 8,
+    border: int = 4,
+    compress: str = "auto",
+) -> QRBatch:
+    file_path = Path(file_path)
+    raw = file_path.read_bytes()
+    if not raw:
+        raise ValueError("文件为空")
+    if len(raw) >= MAX_FILE_BYTES:
+        raise ValueError(f"文件过大（{len(raw) / 1024:.1f}KB），需小于 {MAX_FILE_BYTES // 1024}KB")
+    return _build_batch(raw, "F", file_path.name, chunk_size, ec_level, box_size, border, compress)
+
+
+def save_batch(batch: QRBatch, outdir: Path, write_pdf: bool = True) -> Path:
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    for img, fname in zip(batch.images, batch.filenames):
+        img.save(outdir / fname)
+    if write_pdf and batch.images:
+        pdf_path = outdir / f"{batch.session}.pdf"
+        batch.images[0].save(pdf_path, save_all=True, append_images=batch.images[1:])
+    return outdir

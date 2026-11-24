@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>二维码接收解压工具</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1>二维码接收解压工具</h1>
+      <p class="subtitle">用扫码枪对着屏幕上的二维码依次扫描，自动拼接并解压还原原文</p>
+    </header>
+
+    <main>
+      <section class="card" id="scan-card">
+        <h2>扫描输入</h2>
+        <input id="scan-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+               placeholder="保持此输入框焦点，用扫码枪逐张扫描…" />
+        <div id="scan-flash" class="flash"></div>
+        <p class="hint">扫完一张会自动处理：如果扫码枪会发送回车就立即处理，不发送回车的话，停止输入约 0.1 秒后也会自动提交。也可以手动粘贴一行协议文本后按回车测试。</p>
+      </section>
+
+      <section class="card" id="progress-card">
+        <div class="progress-header">
+          <h2>当前批次</h2>
+          <button id="btn-cancel-batch" class="secondary small hidden">取消当前批次</button>
+        </div>
+        <div id="progress-empty" class="empty-state">等待扫描…</div>
+        <div id="progress-content" class="hidden">
+          <div class="progress-row">
+            <span id="progress-session" class="mono"></span>
+            <span id="progress-count"></span>
+          </div>
+          <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+          <div id="progress-chips" class="chip-grid"></div>
+        </div>
+      </section>
+
+      <section class="card" id="history-card">
+        <h2>历史批次</h2>
+        <ul id="history-list" class="history-list">
+          <li class="empty-state">还没有完成的批次</li>
+        </ul>
+      </section>
+
+      <section class="card" id="result-card">
+        <h2>解压结果</h2>
+        <div id="result-file-info" class="file-info hidden">
+          <span id="result-file-icon">📎</span>
+          <span id="result-file-name" class="mono"></span>
+          <span id="result-file-size" class="hint"></span>
+        </div>
+        <textarea id="result-text" readonly placeholder="完成一个批次后，解压出的原文会显示在这里"></textarea>
+        <div class="button-row">
+          <button id="btn-copy" class="secondary" disabled>复制到剪贴板</button>
+          <button id="btn-download" class="secondary" disabled>下载 .txt</button>
+          <button id="btn-clear" class="secondary">清空重置</button>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span id="support-warning" class="warning hidden">
+        当前浏览器不支持 DecompressionStream API，无法解压压缩过的二维码，请使用较新版本的 Chrome / Edge / Firefox / Safari。
+      </span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

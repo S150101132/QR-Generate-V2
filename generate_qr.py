@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""CLI wrapper around qrgen.core: compress text into scannable QR codes."""
+
+import argparse
+import sys
+import tkinter as tk
+from pathlib import Path
+
+from qrgen import core
+
+
+def read_input(args: argparse.Namespace) -> str:
+    if args.file:
+        return Path(args.file).read_text(encoding="utf-8")
+    if args.clipboard:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            return root.clipboard_get()
+        finally:
+            root.destroy()
+    if args.text:
+        return args.text
+    data = sys.stdin.read()
+    if not data:
+        raise SystemExit("No input text provided (use TEXT, -f/--file, -c/--clipboard, or stdin).")
+    return data
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Compress text into one or more scannable QR codes.")
+    parser.add_argument("text", nargs="?", help="Text to encode (omit to use -f/-c/stdin).")
+    parser.add_argument("-f", "--file", help="Read input text from a file.")
+    parser.add_argument("-c", "--clipboard", action="store_true", help="Read input text from the system clipboard.")
+    parser.add_argument("-o", "--outdir", default="output", help="Directory to write QR images/PDF into.")
+    parser.add_argument(
+        "--chunk-size", type=int, default=core.DEFAULT_CHUNK_SIZE,
+        help=f"Base64 characters per QR code (default {core.DEFAULT_CHUNK_SIZE}).",
+    )
+    parser.add_argument("--ec", choices=list(core.EC_LEVELS), default="M", help="Error correction level (default M).")
+    parser.add_argument(
+        "--compress", choices=list(core.COMPRESS_MODES), default="auto",
+        help="Compression mode: auto (default, only if smaller), on, or off.",
+    )
+    parser.add_argument("--box-size", type=int, default=8, help="Pixel size per QR module (default 8).")
+    parser.add_argument("--border", type=int, default=4, help="Quiet-zone border in modules (default 4).")
+    parser.add_argument("--no-pdf", action="store_true", help="Skip generating the combined multi-page PDF.")
+    args = parser.parse_args()
+
+    text = read_input(args)
+    batch = core.generate_batch(
+        text,
+        chunk_size=args.chunk_size,
+        ec_level=args.ec,
+        box_size=args.box_size,
+        border=args.border,
+        compress=args.compress,
+    )
+    outdir = core.save_batch(batch, Path(args.outdir), write_pdf=not args.no_pdf)
+
+    for fname in batch.filenames:
+        print(f"wrote {outdir / fname}")
+    if not args.no_pdf:
+        print(f"wrote {outdir / (batch.session + '.pdf')}")
+
+    ratio = batch.payload_bytes / batch.original_bytes if batch.original_bytes else 0
+    mode = "deflate+base64" if batch.flag == "D" else "base64 only"
+    print(
+        f"\nsession={batch.session}  chunks={batch.total}  mode={mode}\n"
+        f"original={batch.original_bytes}B  payload={batch.payload_bytes}B  ratio={ratio:.2%}"
+    )
+
+
+if __name__ == "__main__":
+    main()

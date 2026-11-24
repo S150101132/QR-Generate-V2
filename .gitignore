@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtual environments (Windows + legacy macOS)
+.venv-windows/
+venv/
+
+# Build output (PyInstaller / py2app)
+build/
+dist/
+
+# Generated QR output from the CLI
+output/
+
+# OS junk
+.DS_Store
+Thumbs.db
