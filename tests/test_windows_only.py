@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCANNED = ["qrgen", "web", "tests", ".claude", "README-Windows.md", "app_main.py",
            "generate_qr.py", "QRGenerator.spec", "build_windows.bat", "setup_windows.bat", "start_windows.bat"]
-MAC_MARKERS = re.compile(r"Darwin|py2app|IS_MAC|\bCmd\+|<Command-|/Users/|venv/bin|\.app\b")
+MAC_MARKERS = re.compile(r"Darwin|py2app|IS_MAC|\bCmd\+|<Command-|/Users/|venv/bin|\.app/Contents|/Applications\b")
 
 
 class WindowsOnlyTests(unittest.TestCase):

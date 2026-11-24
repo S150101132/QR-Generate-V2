@@ -37,6 +37,10 @@ def main() -> None:
         "--chunk-size", type=int, default=core.DEFAULT_CHUNK_SIZE,
         help=f"Base64 characters per QR code (default {core.DEFAULT_CHUNK_SIZE}).",
     )
+    parser.add_argument(
+        "--format", choices=["plain", "qrd1"], default="plain",
+        help="plain (default): raw text, scannable straight into Notepad; qrd1: compressed protocol for web/index.html.",
+    )
     parser.add_argument("--ec", choices=list(core.EC_LEVELS), default="M", help="Error correction level (default M).")
     parser.add_argument(
         "--compress", choices=list(core.COMPRESS_MODES), default="auto",
@@ -48,14 +52,19 @@ def main() -> None:
     args = parser.parse_args()
 
     text = read_input(args)
-    batch = core.generate_batch(
-        text,
-        chunk_size=args.chunk_size,
-        ec_level=args.ec,
-        box_size=args.box_size,
-        border=args.border,
-        compress=args.compress,
-    )
+    if args.format == "plain":
+        batch = core.generate_plain_text_batch(
+            text, chunk_size=args.chunk_size, ec_level=args.ec, box_size=args.box_size, border=args.border
+        )
+    else:
+        batch = core.generate_batch(
+            text,
+            chunk_size=args.chunk_size,
+            ec_level=args.ec,
+            box_size=args.box_size,
+            border=args.border,
+            compress=args.compress,
+        )
     outdir = core.save_batch(batch, Path(args.outdir), write_pdf=not args.no_pdf)
 
     for fname in batch.filenames:
@@ -64,7 +73,7 @@ def main() -> None:
         print(f"wrote {outdir / (batch.session + '.pdf')}")
 
     ratio = batch.payload_bytes / batch.original_bytes if batch.original_bytes else 0
-    mode = "deflate+base64" if batch.flag == "D" else "base64 only"
+    mode = {"D": "deflate+base64", "P": "base64 only", "R": "plain text"}[batch.flag]
     print(
         f"\nsession={batch.session}  chunks={batch.total}  mode={mode}\n"
         f"original={batch.original_bytes}B  payload={batch.payload_bytes}B  ratio={ratio:.2%}"

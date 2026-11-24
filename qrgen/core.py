@@ -38,11 +38,11 @@ from PIL import Image, ImageDraw, ImageFont
 PROTOCOL = "QRD1"
 EC_LEVELS = {"L": ERROR_CORRECT_L, "M": ERROR_CORRECT_M, "Q": ERROR_CORRECT_Q, "H": ERROR_CORRECT_H}
 
-# 300 base64 chars/chunk keeps codes around QR version 10 (57x57 modules) at
-# EC level M -- dense enough to be efficient, sparse enough to reliably
-# scan off a monitor (higher versions suffer from screen moire/pixel-grid
-# interference with handheld imagers).
-DEFAULT_CHUNK_SIZE = 300
+# 750 base64 chars/chunk gives QR version 22 (105x105 modules) at EC level M:
+# 2.5x fewer codes than the old 300 (version 13). Denser codes need a larger
+# on-screen preview to scan reliably off a monitor; lower it via the GUI
+# 设置 menu or --chunk-size if a scanner struggles.
+DEFAULT_CHUNK_SIZE = 750
 
 # A QR-code file transfer is scan-by-scan, so it only makes sense for small
 # files. 200KB already needs ~900 codes at the default chunk size; anything
@@ -54,7 +54,7 @@ WARN_FILE_BYTES = 40 * 1024
 @dataclass
 class QRBatch:
     session: str
-    flag: str  # 'D' (deflate-compressed) or 'P' (plain)
+    flag: str  # 'D' (deflate-compressed), 'P' (plain base64) or 'R' (raw text, no QRD1 header)
     kind: str  # 'T' (text) or 'F' (file)
     total: int
     original_bytes: int
@@ -62,6 +62,30 @@ class QRBatch:
     filename: str = ""
     images: list = field(default_factory=list)
     filenames: list = field(default_factory=list)
+    payloads: list = field(default_factory=list)  # exact string encoded in each QR code
+
+
+def split_text_utf8(text: str, max_bytes: int) -> list[str]:
+    """Split text into pieces of at most max_bytes UTF-8 bytes, never inside a character or a CRLF pair.
+
+    Joining the pieces gives back the original text exactly.
+    """
+    if max_bytes < 4:
+        raise ValueError("每张二维码字符数过小")
+    pieces, current, size = [], [], 0
+    i = 0
+    while i < len(text):
+        unit = text[i : i + 2] if text.startswith("\r\n", i) else text[i]
+        unit_bytes = len(unit.encode("utf-8"))
+        if current and size + unit_bytes > max_bytes:
+            pieces.append("".join(current))
+            current, size = [], 0
+        current.append(unit)
+        size += unit_bytes
+        i += len(unit)
+    if current:
+        pieces.append("".join(current))
+    return pieces
 
 
 COMPRESS_MODES = ("auto", "on", "off")
@@ -134,7 +158,7 @@ def _build_batch(
     total = len(chunks)
     session = uuid.uuid4().hex[:6]
 
-    images, filenames = [], []
+    images, filenames, payloads = [], [], []
     for idx, chunk in enumerate(chunks, start=1):
         line = f"{PROTOCOL}|{session}|{flag}|{kind}|{idx}|{total}|{name_b64}|{chunk}"
         img = build_qr_image(line, ec_level, box_size, border)
@@ -142,9 +166,11 @@ def _build_batch(
         caption = f"{session}  {idx}/{total}  ({label})"
         images.append(add_caption(img, caption))
         filenames.append(f"{session}_{idx:03d}_of_{total:03d}.png")
+        payloads.append(line)
 
     payload_len = len(base64.b64decode(payload_b64))
     return QRBatch(
+        payloads=payloads,
         session=session,
         flag=flag,
         kind=kind,
@@ -168,6 +194,47 @@ def generate_batch(
     if not text.strip():
         raise ValueError("输入文本为空")
     return _build_batch(text.encode("utf-8"), "T", "", chunk_size, ec_level, box_size, border, compress)
+
+
+def generate_plain_text_batch(
+    text: str,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    ec_level: str = "M",
+    box_size: int = 8,
+    border: int = 4,
+) -> QRBatch:
+    """Encode text as-is: each QR code holds a plain slice of the text, no header, no compression.
+
+    Any scanner can read it straight into Notepad; scanning all codes in order
+    reproduces the text. chunk_size is the UTF-8 byte limit per code (equal to
+    the character count for English text).
+    """
+    if not text.strip():
+        raise ValueError("输入文本为空")
+    if ec_level not in EC_LEVELS:
+        raise ValueError(f"未知纠错等级: {ec_level}")
+
+    pieces = split_text_utf8(text, chunk_size)
+    total = len(pieces)
+    session = uuid.uuid4().hex[:6]
+    images, filenames = [], []
+    for idx, piece in enumerate(pieces, start=1):
+        img = build_qr_image(piece, ec_level, box_size, border)
+        images.append(add_caption(img, f"{session}  {idx}/{total}  (text)"))
+        filenames.append(f"{session}_{idx:03d}_of_{total:03d}.png")
+
+    raw_len = len(text.encode("utf-8"))
+    return QRBatch(
+        session=session,
+        flag="R",
+        kind="T",
+        total=total,
+        original_bytes=raw_len,
+        payload_bytes=raw_len,
+        images=images,
+        filenames=filenames,
+        payloads=pieces,
+    )
 
 
 def generate_file_batch(
