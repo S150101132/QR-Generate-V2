@@ -24,10 +24,29 @@ class PlainTextBatchTests(unittest.TestCase):
         text = "Server: 10.1.2.3\nUser: admin\n" * 60
         batch = core.generate_plain_text_batch(text)
         self.assertEqual(batch.flag, "R")
-        self.assertEqual("".join(batch.payloads), text)
+        self.assertEqual("".join(batch.payloads), text.replace("\n", "\r"))
         self.assertTrue(all(not p.startswith("QRD1|") for p in batch.payloads))
         self.assertEqual(batch.total, len(batch.images))
         self.assertGreater(batch.total, 1)
+
+    def test_newlines_default_to_cr(self):
+        # Zebra DS4608 (HID keyboard): CR becomes Enter with Function Key Mapping; LF is always Ctrl+J
+        # (dropped by Notepad, "Join Lines" in Notepad++). No LF may reach the QR code by default.
+        text = "line1\nline2\r\nline3\rline4\n\nline6"
+        joined = "".join(core.generate_plain_text_batch(text, chunk_size=8).payloads)
+        self.assertEqual(joined, "line1\rline2\rline3\rline4\r\rline6")
+        self.assertNotIn("\n", joined, "LF found; the scanner types it as Ctrl+J. Use CR (see README-Windows.md)")
+
+    def test_crlf_option_not_split(self):
+        text = "line1\nline2\nline3"
+        for piece in core.generate_plain_text_batch(text, chunk_size=7, newline="crlf").payloads:
+            self.assertFalse(piece.endswith("\r"), "CRLF must not be split across two codes")
+
+    def test_newline_options(self):
+        self.assertEqual(core.normalize_newlines("a\r\nb\nc", "lf"), "a\nb\nc")
+        self.assertEqual(core.normalize_newlines("a\r\nb\nc", "cr"), "a\rb\rc")
+        with self.assertRaises(ValueError):
+            core.normalize_newlines("a", "bogus")
 
     def test_empty_text_rejected(self):
         with self.assertRaises(ValueError):

@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 set "PYTHON_EXE=%~dp0.venv-windows\Scripts\python.exe"
 if not exist "%PYTHON_EXE%" goto :setup
-"%PYTHON_EXE%" -c "import tkinter, customtkinter, PIL, qrcode" >nul 2>nul
+"%PYTHON_EXE%" -c "import tkinter, customtkinter, tkinterdnd2, PIL, qrcode" >nul 2>nul
 if not errorlevel 1 goto :run
 :setup
 call "%~dp0setup_windows.bat"

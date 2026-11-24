@@ -11,14 +11,19 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 from customtkinter.windows.widgets.scaling import ScalingTracker
+from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from . import core
 
 ctk.set_appearance_mode("system")
 ctk.set_default_color_theme("blue")
 
+APP_ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
+# Own taskbar identity: without it every pythonw.exe GUI groups under one Python button/icon.
+APP_USER_MODEL_ID = "QRGenerator.App"
+
 MONO_FONT_FAMILY = "Consolas"
-INPUT_HINT = "提示：文字可直接粘贴（Ctrl+V）或从文件导入；生成选项在“设置”菜单。"
+INPUT_HINT = "提示：文字可直接粘贴（Ctrl+V）；把文件拖到窗口即可上传；生成选项在“设置”菜单。"
 
 # Menu choices. The first value of each default is the recommended one.
 CHUNK_SIZE_CHOICES = (300, 500, 750, 1000, 1500)
@@ -32,6 +37,12 @@ DEFAULT_COMPRESS = "auto"
 TEXT_FORMAT_CHOICES = (("plain", "纯文本（扫码可直接输入到记事本）"), ("qrd1", "QRD1 压缩（需用网页接收端还原）"))
 TEXT_FORMAT_LABELS = {"plain": "纯文本", "qrd1": "QRD1 压缩"}
 DEFAULT_TEXT_FORMAT = "plain"
+NEWLINE_CHOICES = (
+    ("cr", "仅 CR（扫码枪需关闭 Keypad Emulation、开启 Function Key Mapping）"),
+    ("crlf", "CRLF"),
+    ("lf", "仅 LF"),
+)
+NEWLINE_LABELS = {"crlf": "CRLF", "cr": "CR", "lf": "LF"}
 PREVIEW_AUTO = 0  # fit the preview area
 PREVIEW_CHOICES = ((PREVIEW_AUTO, "适应窗口"), (300, "300 px"), (450, "450 px"), (600, "600 px"))
 PREVIEW_PAD = 16
@@ -43,9 +54,22 @@ def _recommended(label: str, is_default: bool) -> str:
     return f"{label}（推荐）" if is_default else label
 
 
-class App(ctk.CTk):
+def _set_app_user_model_id():
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except (AttributeError, OSError):
+        pass
+
+
+class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def __init__(self):
+        _set_app_user_model_id()  # must happen before the first window is created
         super().__init__()
+        self.TkdndVersion = TkinterDnD._require(self)  # load the tkdnd extension for file drag-and-drop
+        if APP_ICON.exists():
+            self.iconbitmap(default=str(APP_ICON))  # also stops CTk from applying its default icon
         self.title("二维码压缩生成工具")
         self._fit_window_to_screen(1200, 760)
         self.minsize(760, 440)
@@ -61,6 +85,7 @@ class App(ctk.CTk):
         self.ec_level = tk.StringVar(value=DEFAULT_EC)
         self.compress_mode = tk.StringVar(value=DEFAULT_COMPRESS)
         self.text_format = tk.StringVar(value=DEFAULT_TEXT_FORMAT)
+        self.newline = tk.StringVar(value=core.DEFAULT_NEWLINE)
         self.preview_size = tk.IntVar(value=PREVIEW_AUTO)
         self._last_fit = 0
 
@@ -72,6 +97,7 @@ class App(ctk.CTk):
         self._build_widgets()
         self._build_menu()
         self._update_settings_summary()
+        self._enable_file_drop(self)
 
         self.bind("<Return>", self._on_return)
         self.bind("<KP_Enter>", self._on_return)
@@ -119,6 +145,14 @@ class App(ctk.CTk):
                 variable=self.text_format, value=value, command=self._update_settings_summary,
             )
         settings.add_cascade(label="文本编码方式", menu=format_menu)
+
+        newline_menu = tk.Menu(settings, tearoff=0)
+        for value, label in NEWLINE_CHOICES:
+            newline_menu.add_radiobutton(
+                label=_recommended(label, value == core.DEFAULT_NEWLINE),
+                variable=self.newline, value=value, command=self._update_settings_summary,
+            )
+        settings.add_cascade(label="换行符（纯文本）", menu=newline_menu)
 
         chunk_menu = tk.Menu(settings, tearoff=0)
         for size in CHUNK_SIZE_CHOICES:
@@ -185,6 +219,7 @@ class App(ctk.CTk):
         self.ec_level.set(DEFAULT_EC)
         self.compress_mode.set(DEFAULT_COMPRESS)
         self.text_format.set(DEFAULT_TEXT_FORMAT)
+        self.newline.set(core.DEFAULT_NEWLINE)
         self.preview_size.set(PREVIEW_AUTO)
         self._update_settings_summary()
         self._render_current()
@@ -192,7 +227,9 @@ class App(ctk.CTk):
     def _update_settings_summary(self):
         self.settings_summary.configure(
             text=(
-                f"文本 {TEXT_FORMAT_LABELS[self.text_format.get()]} · 每张 {self.chunk_size.get()} 字符 · "
+                f"文本 {TEXT_FORMAT_LABELS[self.text_format.get()]}"
+                + (f"（换行 {NEWLINE_LABELS[self.newline.get()]}）" if self.text_format.get() == "plain" else "")
+                + f" · 每张 {self.chunk_size.get()} 字符 · "
                 f"纠错 {self.ec_level.get()} · 压缩 {COMPRESS_LABELS[self.compress_mode.get()]}"
             )
         )
@@ -363,28 +400,73 @@ class App(ctk.CTk):
         self.text.insert("1.0", content)
         self._on_text_change()
 
+    # ------------------------------------------------------- drag and drop
+    def _enable_file_drop(self, widget):
+        """Accept files dropped anywhere on the window (tkdnd targets are per widget, so register all)."""
+        widget.drop_target_register(DND_FILES)
+        widget.dnd_bind("<<DropEnter>>", self._on_drop_enter)
+        widget.dnd_bind("<<DropLeave>>", self._on_drop_leave)
+        widget.dnd_bind("<<Drop>>", self._on_drop)
+        for child in widget.winfo_children():
+            if not isinstance(child, tk.Menu):
+                self._enable_file_drop(child)
+
+    def _on_drop_enter(self, event):
+        self.text.configure(border_width=2, border_color=("#3B8ED0", "#1F6AA5"))
+        self.status.configure(text="松开鼠标即可上传该文件")
+        return event.action
+
+    def _on_drop_leave(self, event):
+        self.text.configure(border_width=0)
+        self.status.configure(text=INPUT_HINT)
+        return event.action
+
+    def _on_drop(self, event):
+        self._on_drop_leave(event)
+        paths = [Path(p) for p in self.tk.splitlist(event.data)]
+        self.handle_dropped_paths(paths)
+        return event.action
+
+    def handle_dropped_paths(self, paths):
+        files = [p for p in paths if p.is_file()]
+        if not files:
+            messagebox.showwarning("无法上传", "请拖入文件（不支持文件夹）")
+            return
+        if len(paths) > 1:
+            messagebox.showinfo("一次只能上传一个文件", f"将上传第一个文件：{files[0].name}")
+        self.select_upload_file(files[0])
+
+    # ----------------------------------------------------------- upload
     def upload_file(self):
         path = filedialog.askopenfilename(title="选择要编码的文件")
         if not path:
             return
+        self.select_upload_file(Path(path))
+
+    def select_upload_file(self, path: Path):
+        """Use path as the file to encode (QRD1 protocol), after size checks. Returns True if accepted."""
         size = Path(path).stat().st_size
+        if size == 0:
+            messagebox.showerror("文件为空", f"{Path(path).name} 是空文件")
+            return False
         if size >= core.MAX_FILE_BYTES:
             messagebox.showerror(
                 "文件过大", f"文件大小 {size / 1024:.1f} KB，需小于 {core.MAX_FILE_BYTES // 1024} KB"
             )
-            return
+            return False
         if size > core.WARN_FILE_BYTES:
             proceed = messagebox.askyesno(
                 "文件较大",
                 f"文件大小 {size / 1024:.1f} KB，会生成较多张二维码、扫描会比较慢，确定继续吗？",
             )
             if not proceed:
-                return
+                return False
 
         self.selected_file = Path(path)
         self.file_status_label.configure(text=f"已选择文件：{self.selected_file.name}（{size / 1024:.1f} KB）")
         self.file_status_row.grid()
         self._raw_text.configure(state="disabled")
+        return True
 
     def clear_file_selection(self):
         if self.selected_file is None:
@@ -414,7 +496,9 @@ class App(ctk.CTk):
                     self.selected_file, chunk_size=chunk_size, ec_level=ec_level, compress=compress
                 )
             elif self.text_format.get() == "plain":
-                batch = core.generate_plain_text_batch(content, chunk_size=chunk_size, ec_level=ec_level)
+                batch = core.generate_plain_text_batch(
+                    content, chunk_size=chunk_size, ec_level=ec_level, newline=self.newline.get()
+                )
             else:
                 batch = core.generate_batch(content, chunk_size=chunk_size, ec_level=ec_level, compress=compress)
         except Exception as exc:

@@ -1,3 +1,4 @@
 qrcode[pil]
 pillow
 customtkinter
+tkinterdnd2

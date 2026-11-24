@@ -13,6 +13,9 @@ if errorlevel 1 goto :fail
     --collect-all customtkinter ^
     --collect-all PIL ^
     --collect-all qrcode ^
+    --collect-all tkinterdnd2 ^
+    --icon qrgen\assets\app.ico ^
+    --add-data "qrgen\assets;qrgen\assets" ^
     app_main.py
 if errorlevel 1 goto :fail
 

@@ -41,6 +41,10 @@ def main() -> None:
         "--format", choices=["plain", "qrd1"], default="plain",
         help="plain (default): raw text, scannable straight into Notepad; qrd1: compressed protocol for web/index.html.",
     )
+    parser.add_argument(
+        "--newline", choices=list(core.NEWLINES), default=core.DEFAULT_NEWLINE,
+        help="Line endings for --format plain (default cr: typed as Enter once the scanner's Function Key Mapping is enabled).",
+    )
     parser.add_argument("--ec", choices=list(core.EC_LEVELS), default="M", help="Error correction level (default M).")
     parser.add_argument(
         "--compress", choices=list(core.COMPRESS_MODES), default="auto",
@@ -54,7 +58,8 @@ def main() -> None:
     text = read_input(args)
     if args.format == "plain":
         batch = core.generate_plain_text_batch(
-            text, chunk_size=args.chunk_size, ec_level=args.ec, box_size=args.box_size, border=args.border
+            text, chunk_size=args.chunk_size, ec_level=args.ec, box_size=args.box_size, border=args.border,
+            newline=args.newline,
         )
     else:
         batch = core.generate_batch(

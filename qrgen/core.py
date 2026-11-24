@@ -196,24 +196,45 @@ def generate_batch(
     return _build_batch(text.encode("utf-8"), "T", "", chunk_size, ec_level, box_size, border, compress)
 
 
+# Line endings written into plain-text QR codes. A USB HID keyboard scanner
+# (Zebra DS4608) by default types control characters as Alt+numpad codes
+# (Keypad Emulation), which editors insert as invisible characters, so line
+# breaks vanish. After "Disable Keypad Emulation" + "Enable Function Key
+# Mapping", a key log confirmed CR -> Return key, LF -> Ctrl+J (dropped by
+# Notepad, "Join Lines" in Notepad++), Tab -> Tab. So CR alone is the only line
+# ending that reliably becomes a line break.
+NEWLINES = {"cr": "\r", "crlf": "\r\n", "lf": "\n"}
+DEFAULT_NEWLINE = "cr"
+
+
+def normalize_newlines(text: str, newline: str = DEFAULT_NEWLINE) -> str:
+    if newline not in NEWLINES:
+        raise ValueError(f"未知换行符: {newline}")
+    unified = text.replace("\r\n", "\n").replace("\r", "\n")
+    return unified.replace("\n", NEWLINES[newline])
+
+
 def generate_plain_text_batch(
     text: str,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     ec_level: str = "M",
     box_size: int = 8,
     border: int = 4,
+    newline: str = DEFAULT_NEWLINE,
 ) -> QRBatch:
     """Encode text as-is: each QR code holds a plain slice of the text, no header, no compression.
 
     Any scanner can read it straight into Notepad; scanning all codes in order
-    reproduces the text. chunk_size is the UTF-8 byte limit per code (equal to
-    the character count for English text).
+    reproduces the text. Line breaks are normalized to `newline` (CRLF by
+    default) so scanners type them as Enter. chunk_size is the UTF-8 byte limit
+    per code (equal to the character count for English text).
     """
     if not text.strip():
         raise ValueError("输入文本为空")
     if ec_level not in EC_LEVELS:
         raise ValueError(f"未知纠错等级: {ec_level}")
 
+    text = normalize_newlines(text, newline)
     pieces = split_text_utf8(text, chunk_size)
     total = len(pieces)
     session = uuid.uuid4().hex[:6]

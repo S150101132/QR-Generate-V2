@@ -15,6 +15,17 @@ class WindowsOnlyTests(unittest.TestCase):
         for name in ("setup.py", "venv", ".DS_Store"):
             self.assertFalse((ROOT / name).exists(), f"{name} is a macOS leftover; delete it (client is Windows-only)")
 
+    def test_scripts_have_no_control_characters(self):
+        # sed once turned "\a" in "qrgen\assets" into a BEL character; catch that kind of damage.
+        for name in ("build_windows.bat", "setup_windows.bat", "start_windows.bat", "QRGenerator.spec"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            bad = sorted({hex(ord(c)) for c in text if ord(c) < 32 and c not in "\r\n\t"})
+            self.assertEqual(bad, [], f"{name} contains control characters {bad}; rewrite the line with a plain editor")
+
+    def test_app_icon_bundled(self):
+        self.assertTrue((ROOT / "qrgen" / "assets" / "app.ico").is_file(), "qrgen/assets/app.ico is missing")
+        self.assertIn("qrgen\\assets\\app.ico", (ROOT / "build_windows.bat").read_text(encoding="utf-8"))
+
     def test_no_macos_code(self):
         hits = []
         for entry in SCANNED:

@@ -23,5 +23,5 @@ if errorlevel 1 (
 )
 "%PYTHON_EXE%" -m pip install -r requirements.txt
 if errorlevel 1 exit /b 1
-"%PYTHON_EXE%" -c "import tkinter, customtkinter, PIL, qrcode"
+"%PYTHON_EXE%" -c "import tkinter, customtkinter, tkinterdnd2, PIL, qrcode"
 exit /b %errorlevel%
