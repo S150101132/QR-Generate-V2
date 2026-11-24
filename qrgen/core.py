@@ -127,15 +127,25 @@ def build_qr_image(data: str, ec_level: str, box_size: int, border: int) -> Imag
 
 
 def add_caption(img: Image.Image, caption: str) -> Image.Image:
-    font = ImageFont.load_default()
+    font_size = max(16, img.width // 36)
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:
+        font = ImageFont.load_default()
     draw = ImageDraw.Draw(img)
     bbox = draw.textbbox((0, 0), caption, font=font)
     text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad = 10
-    canvas = Image.new("RGB", (img.width, img.height + text_h + pad * 2), "white")
+    pad_top = max(6, font_size // 3)
+    pad_bottom = max(14, font_size)
+    canvas = Image.new("RGB", (img.width, img.height + text_h + pad_top + pad_bottom), "white")
     canvas.paste(img, (0, 0))
     draw = ImageDraw.Draw(canvas)
-    draw.text(((img.width - text_w) / 2, img.height + pad), caption, fill="black", font=font)
+    draw.text(
+        ((img.width - text_w) / 2, img.height + pad_top - bbox[1]),
+        caption,
+        fill="#334155",
+        font=font,
+    )
     return canvas
 
 

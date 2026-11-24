@@ -1,0 +1,13 @@
+[Unit]
+Description=QR receiver web page (static files)
+After=network.target
+
+[Service]
+User=nobody
+WorkingDirectory=__ROOT__
+# --directory needs Python 3.7+; WorkingDirectory also works on 3.6 (CentOS 7)
+ExecStart=__PYTHON__ -m http.server __PORT__ --bind 0.0.0.0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

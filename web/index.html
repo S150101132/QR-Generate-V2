@@ -3,69 +3,179 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>二维码接收解压工具</title>
+<title>二维码接收还原工具</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="page">
-    <header>
-      <h1>二维码接收解压工具</h1>
-      <p class="subtitle">用扫码枪对着屏幕上的二维码依次扫描，自动拼接并解压还原原文</p>
+    <div id="support-warning" class="top-warning hidden" role="alert">
+      当前浏览器不支持本地解压，未压缩批次仍可正常接收。建议升级最新版 Edge / Chrome / Firefox / Safari。
+    </div>
+
+    <header class="page-header">
+      <div class="header-copy">
+        <h1>二维码接收还原工具</h1>
+        <p class="subtitle">配合生成端使用，用扫码枪逐张扫描 QRD1 二维码，本地自动拼接还原</p>
+      </div>
+      <div class="theme-switch" id="theme-switch" role="radiogroup" aria-label="外观主题">
+        <span class="theme-thumb" id="theme-thumb" aria-hidden="true"></span>
+        <button type="button" class="theme-opt" data-theme="system" role="radio" aria-checked="true">自动</button>
+        <button type="button" class="theme-opt" data-theme="light" role="radio" aria-checked="false">浅色</button>
+        <button type="button" class="theme-opt" data-theme="dark" role="radio" aria-checked="false">深色</button>
+      </div>
     </header>
 
     <main>
+      <!-- 1. Scan Input Card -->
       <section class="card" id="scan-card">
-        <h2>扫描输入</h2>
-        <input id="scan-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-               placeholder="保持此输入框焦点，用扫码枪逐张扫描…" />
-        <div id="scan-flash" class="flash"></div>
-        <p class="hint">扫完一张会自动处理：如果扫码枪会发送回车就立即处理，不发送回车的话，停止输入约 0.1 秒后也会自动提交。也可以手动粘贴一行协议文本后按回车测试。</p>
-      </section>
-
-      <section class="card" id="progress-card">
-        <div class="progress-header">
-          <h2>当前批次</h2>
-          <button id="btn-cancel-batch" class="secondary small hidden">取消当前批次</button>
+        <div class="card-head">
+          <h2>扫描输入</h2>
+          <button type="button" id="focus-pill" class="focus-pill is-ready" title="点击聚焦扫描框">
+            <span class="focus-dot" aria-hidden="true"></span>
+            <span id="focus-pill-text">就绪，请扫码</span>
+          </button>
         </div>
-        <div id="progress-empty" class="empty-state">等待扫描…</div>
-        <div id="progress-content" class="hidden">
-          <div class="progress-row">
-            <span id="progress-session" class="mono"></span>
-            <span id="progress-count"></span>
+
+        <div class="scan-input-wrap" id="scan-input-wrap">
+          <input id="scan-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                 placeholder="保持此处就绪，直接用扫码枪扫描（或粘贴 QRD1 文本）…" />
+        </div>
+
+        <!-- Collapsible inline diagnostic / contextual feedback -->
+        <div class="collapse-wrap" id="scan-feedback-wrap">
+          <div class="collapse-inner">
+            <div id="scan-feedback" class="scan-feedback" role="status" aria-live="polite">
+              <span class="feedback-dot" aria-hidden="true"></span>
+              <span id="scan-feedback-text" class="feedback-text"></span>
+              <button type="button" id="scan-feedback-action" class="btn-inline hidden"></button>
+            </div>
           </div>
-          <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
-          <div id="progress-chips" class="chip-grid"></div>
+        </div>
+
+        <!-- Collapsible 3-step self-explanatory guide (folds away once scanning begins) -->
+        <div class="collapse-wrap is-open" id="scan-guide-wrap">
+          <div class="collapse-inner">
+            <ol class="scan-guide" aria-label="使用步骤">
+              <li><span class="step-num">1</span>切换英文输入法</li>
+              <li class="guide-arrow" aria-hidden="true">→</li>
+              <li><span class="step-num">2</span>逐张扫描二维码</li>
+              <li class="guide-arrow" aria-hidden="true">→</li>
+              <li><span class="step-num">3</span>扫完自动还原文本或文件</li>
+            </ol>
+          </div>
         </div>
       </section>
 
-      <section class="card" id="history-card">
-        <h2>历史批次</h2>
-        <ul id="history-list" class="history-list">
-          <li class="empty-state">还没有完成的批次</li>
-        </ul>
-      </section>
+      <!-- 2. Active Batch Progress Card (shown only while receiving a multi-chunk batch) -->
+      <div class="collapse-wrap" id="progress-wrap">
+        <div class="collapse-inner">
+          <section class="card" id="progress-card" aria-live="polite">
+            <div class="card-head">
+              <div class="head-left">
+                <h2>当前批次</h2>
+                <span id="progress-session" class="pill pill-accent mono"></span>
+                <span id="progress-mode" class="pill pill-muted"></span>
+              </div>
+              <button type="button" id="btn-cancel-batch" class="btn-danger-subtle btn-sm">取消批次</button>
+            </div>
 
-      <section class="card" id="result-card">
-        <h2>解压结果</h2>
-        <div id="result-file-info" class="file-info hidden">
-          <span id="result-file-icon">📎</span>
-          <span id="result-file-name" class="mono"></span>
-          <span id="result-file-size" class="hint"></span>
+            <div class="progress-summary">
+              <span id="progress-count" class="progress-count tabular"></span>
+              <span id="progress-missing" class="progress-missing tabular"></span>
+            </div>
+
+            <div class="progress-track" id="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+
+            <div id="progress-chips" class="chip-grid" aria-label="分片接收进度"></div>
+            <div id="chip-toggle-row" class="chip-toggle-row hidden">
+              <button type="button" id="btn-toggle-chips" class="btn-link"></button>
+            </div>
+          </section>
         </div>
-        <textarea id="result-text" readonly placeholder="完成一个批次后，解压出的原文会显示在这里"></textarea>
-        <div class="button-row">
-          <button id="btn-copy" class="secondary" disabled>复制到剪贴板</button>
-          <button id="btn-download" class="secondary" disabled>下载 .txt</button>
-          <button id="btn-clear" class="secondary">清空重置</button>
+      </div>
+
+      <!-- 3. Result Card (shown once a batch completes or user views captured plain text) -->
+      <div class="collapse-wrap" id="result-wrap">
+        <div class="collapse-inner">
+          <section class="card" id="result-card">
+            <div class="card-head">
+              <div class="head-left">
+                <h2 id="result-title">接收结果</h2>
+                <span id="result-meta" class="pill pill-accent mono"></span>
+              </div>
+              <label class="toggle-chip" id="auto-copy-wrap" title="文本批次还原完成后自动复制到剪贴板">
+                <input type="checkbox" id="auto-copy-toggle" />
+                <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+                <span>自动复制</span>
+              </label>
+            </div>
+
+            <div id="result-stage" class="result-stage">
+              <div id="result-file-info" class="file-card hidden">
+                <div class="file-card-main">
+                  <span class="file-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                      <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                  </span>
+                  <div class="file-card-copy">
+                    <div id="result-file-name" class="file-name mono"></div>
+                    <div id="result-file-meta" class="file-meta tabular"></div>
+                  </div>
+                </div>
+                <button type="button" id="btn-preview-file-text" class="btn-secondary btn-sm hidden">预览文本内容</button>
+              </div>
+
+              <div class="collapse-wrap" id="result-text-wrap">
+                <div class="collapse-inner">
+                  <textarea id="result-text" readonly spellcheck="false" aria-label="还原的文本内容"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-row" id="result-actions">
+              <button type="button" id="btn-primary-action" class="btn-primary">
+                <span class="btn-label" id="btn-primary-label">复制内容</span>
+              </button>
+              <button type="button" id="btn-secondary-action" class="btn-secondary">
+                <span class="btn-label" id="btn-secondary-label">下载 .txt</span>
+              </button>
+              <span class="shortcut-hint" id="result-shortcut-hint"></span>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
+
+      <!-- 4. History Card (shown only when >= 1 batch has completed) -->
+      <div class="collapse-wrap" id="history-wrap">
+        <div class="collapse-inner">
+          <section class="card" id="history-card">
+            <div class="card-head">
+              <div class="head-left">
+                <h2>历史批次</h2>
+                <span id="history-count" class="pill pill-muted tabular">0</span>
+              </div>
+              <button type="button" id="btn-clear" class="btn-danger-subtle btn-sm">清空全部</button>
+            </div>
+            <ul id="history-list" class="history-list" role="listbox" aria-label="已完成的批次"></ul>
+          </section>
+        </div>
+      </div>
     </main>
+  </div>
 
-    <footer>
-      <span id="support-warning" class="warning hidden">
-        当前浏览器不支持 DecompressionStream API，无法解压压缩过的二维码，请使用较新版本的 Chrome / Edge / Firefox / Safari。
-      </span>
-    </footer>
+  <!-- Non-blocking Apple-style Toast -->
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true">
+    <div id="toast" class="toast" role="status" aria-hidden="true">
+      <span id="toast-dot" class="toast-dot" aria-hidden="true"></span>
+      <span id="toast-msg" class="toast-msg"></span>
+      <button type="button" id="toast-action" class="toast-action hidden"></button>
+      <button type="button" id="toast-close" class="toast-close" aria-label="关闭提示">×</button>
+      <div id="toast-bar" class="toast-bar" aria-hidden="true"></div>
+    </div>
   </div>
 
   <script src="app.js"></script>
