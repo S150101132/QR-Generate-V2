@@ -1,10 +1,8 @@
-import platform
 import unittest
 
 from qrgen.gui import App
 
 
-@unittest.skipUnless(platform.system() == "Windows", "Windows interactions")
 class WindowsGuiTests(unittest.TestCase):
     def test_windows_edit_controls(self):
         app = App()

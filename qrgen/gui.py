@@ -1,6 +1,5 @@
 """Modern (CustomTkinter) GUI for the QR compression/generation tool."""
 
-import platform
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -16,10 +15,8 @@ PREVIEW_MIN = 160
 PREVIEW_MAX = 700
 PREVIEW_DEFAULT = 380
 
-MONO_FONT_FAMILY = {"Darwin": "Menlo", "Windows": "Consolas"}.get(platform.system(), "Courier New")
-IS_MAC = platform.system() == "Darwin"
-SHORTCUT_KEY = "Cmd" if IS_MAC else "Ctrl"
-INPUT_HINT = f"提示：文字可直接粘贴（{SHORTCUT_KEY}+V）或从文件导入。"
+MONO_FONT_FAMILY = "Consolas"
+INPUT_HINT = "提示：文字可直接粘贴（Ctrl+V）或从文件导入。"
 
 SECONDARY = dict(fg_color=("gray85", "gray25"), hover_color=("gray75", "gray35"), text_color=("gray10", "gray95"))
 
@@ -54,10 +51,10 @@ class App(ctk.CTk):
     def _build_menu(self):
         menubar = tk.Menu(self)
         edit = tk.Menu(menubar, tearoff=0)
-        edit.add_command(label="剪切", accelerator=f"{SHORTCUT_KEY}+X", command=lambda: self._raw_text.event_generate("<<Cut>>"))
-        edit.add_command(label="复制", accelerator=f"{SHORTCUT_KEY}+C", command=lambda: self._raw_text.event_generate("<<Copy>>"))
-        edit.add_command(label="粘贴", accelerator=f"{SHORTCUT_KEY}+V", command=self.paste_clipboard)
-        edit.add_command(label="全选", accelerator=f"{SHORTCUT_KEY}+A", command=self._select_all)
+        edit.add_command(label="剪切", accelerator="Ctrl+X", command=lambda: self._raw_text.event_generate("<<Cut>>"))
+        edit.add_command(label="复制", accelerator="Ctrl+C", command=lambda: self._raw_text.event_generate("<<Copy>>"))
+        edit.add_command(label="粘贴", accelerator="Ctrl+V", command=self.paste_clipboard)
+        edit.add_command(label="全选", accelerator="Ctrl+A", command=self._select_all)
         menubar.add_cascade(label="编辑", menu=edit)
         self.config(menu=menubar)
 
@@ -77,11 +74,7 @@ class App(ctk.CTk):
             menu.tk_popup(event.x_root, event.y_root)
 
         widget.bind("<Button-3>", show_menu)
-        if IS_MAC:
-            widget.bind("<Button-2>", show_menu)
-            widget.bind("<Control-Button-1>", show_menu)
-        modifier = "Command" if IS_MAC else "Control"
-        widget.bind(f"<{modifier}-a>", lambda e: self._select_all())
+        widget.bind("<Control-a>", lambda e: self._select_all())
 
     # ------------------------------------------------------------- layout
     def _build_widgets(self):

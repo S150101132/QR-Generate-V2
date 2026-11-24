@@ -2,11 +2,10 @@
 __pycache__/
 *.pyc
 
-# Virtual environments (Windows + legacy macOS)
+# Virtual environment
 .venv-windows/
-venv/
 
-# Build output (PyInstaller / py2app)
+# Build output (PyInstaller)
 build/
 dist/
 
