@@ -2,7 +2,7 @@
 ================================
 
 内容
-  html/            接收页（index.html / style.css / app.js），纯静态，不连外网
+  html/            接收页（index.html / style.css / brotli.js / app.js），纯静态，不连外网
   install.sh       安装：sudo bash install.sh [端口]，默认 8080
   uninstall.sh     卸载：sudo bash uninstall.sh
   check.sh         只读检查环境（不做任何修改）：bash check.sh [端口]

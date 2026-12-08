@@ -12,6 +12,8 @@ tmp_ret = collect_all('qrcode')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('tkinterdnd2')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('brotli')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
@@ -36,7 +38,6 @@ exe = EXE(
     a.datas,
     [],
     name='QRGenerator',
-    icon='qrgen/assets/app.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -49,4 +50,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['qrgen/assets/app.ico'],
 )

@@ -26,7 +26,7 @@ fail() { printf '\n[错误] %s\n' "$*" >&2; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] \
   || fail "端口无效：${PORT}。示例：sudo bash install.sh 8080"
 
-for f in index.html style.css app.js; do
+for f in index.html style.css brotli.js app.js; do
   [ -f "${HERE}/html/${f}" ] || fail "缺少 html/${f}。请在解压后的目录里运行本脚本。"
 done
 
@@ -65,7 +65,7 @@ fi
 # 4. Copy the page.
 say "复制网页文件到 ${WEB_DIR}"
 mkdir -p "$WEB_DIR"
-install -m 0644 "${HERE}/html/index.html" "${HERE}/html/style.css" "${HERE}/html/app.js" "$WEB_DIR/"
+install -m 0644 "${HERE}/html/index.html" "${HERE}/html/style.css" "${HERE}/html/brotli.js" "${HERE}/html/app.js" "$WEB_DIR/"
 command -v restorecon >/dev/null && restorecon -R "$WEB_DIR" || true
 
 # 5. Serve it.

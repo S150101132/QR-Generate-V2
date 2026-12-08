@@ -21,7 +21,7 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 from customtkinter.windows.widgets.scaling import ScalingTracker
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageTk
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from . import beep, core
@@ -30,35 +30,28 @@ ctk.set_appearance_mode("system")
 ctk.set_default_color_theme("blue")
 
 APP_ICON = Path(__file__).resolve().parent / "assets" / "app.ico"
+DS4608_ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "ds4608"
 # Own taskbar identity: without it every pythonw.exe GUI groups under one Python button/icon.
 APP_USER_MODEL_ID = "QRGenerator.App"
 
 UI_FONT_FAMILY = "Microsoft YaHei UI"
 MONO_FONT_FAMILY = "Consolas"
 
-# Menu choices. The first/default value is marked recommended.
-CHUNK_SIZE_CHOICES = (300, 500, 750, 1000, 1500)
-CHUNK_SIZE_MIN, CHUNK_SIZE_MAX = 100, 2000
+# Menu choices. The default/recommended value is marked 推荐.
+VERSION_CHOICES = (20, 22, 25, 28, 30)
+VERSION_MIN, VERSION_MAX = core.VERSION_MIN, core.VERSION_MAX
+DEFAULT_VERSION = core.DEFAULT_VERSION
+VERSION_LABELS = {20: "轻快", 22: "标准", 25: "均衡", 28: "高密", 30: "超高密"}
 EC_CHOICES = (("L", "L（7% 容错）"), ("M", "M（15% 容错）"), ("Q", "Q（25% 容错）"), ("H", "H（30% 容错）"))
-DEFAULT_EC = "M"
+DEFAULT_EC = core.DEFAULT_EC
 COMPRESS_CHOICES = (("auto", "自动（仅在变小时压缩）"), ("on", "始终压缩"), ("off", "不压缩"))
 COMPRESS_LABELS = {"auto": "自动", "on": "开启", "off": "关闭"}
 DEFAULT_COMPRESS = "auto"
-# How text typed/pasted into the input box is encoded. Uploaded files always use QRD1.
-TEXT_FORMAT_CHOICES = (("plain", "纯文本（扫码可直接输入到记事本）"), ("qrd1", "QRD1 压缩（需用网页接收端还原）"))
-TEXT_FORMAT_LABELS = {"plain": "纯文本", "qrd1": "QRD1"}
-DEFAULT_TEXT_FORMAT = "plain"
-NEWLINE_CHOICES = (
-    ("cr", "仅 CR（扫码枪通用，需启用 Function Key Mapping）"),
-    ("crlf", "CRLF"),
-    ("lf", "仅 LF"),
-)
-NEWLINE_LABELS = {"crlf": "CRLF", "cr": "CR", "lf": "LF"}
 PREVIEW_AUTO = 0  # fit the preview area
 PREVIEW_CHOICES = ((PREVIEW_AUTO, "适应窗口"), (300, "300 px"), (450, "450 px"), (600, "600 px"))
 APPEARANCE_CHOICES = (("system", "跟随系统"), ("light", "浅色模式"), ("dark", "深色模式"))
 DEFAULT_APPEARANCE = "system"
-PREVIEW_PAD = 18
+PREVIEW_PAD = 16
 
 # Thresholds for smooth responsiveness
 AUTO_GEN_TEXT_LIMIT = 15 * 1024  # <= 15 KB text auto-generates after a brief typing pause
@@ -167,10 +160,12 @@ def _recommended(label: str, is_default: bool) -> str:
     return f"{label}（推荐）" if is_default else label
 
 
-def _chunk_menu_label(size: int) -> str:
-    zh_est = size // 3
-    base = f"{size} 字节（约 {zh_est} 中文字）"
-    return f"{size} 字节（约 {zh_est} 中文字，推荐）" if size == core.DEFAULT_CHUNK_SIZE else base
+def _version_menu_label(version: int, ec: str = DEFAULT_EC) -> str:
+    mods = 17 + 4 * version
+    net_b = core.net_bytes_per_qr(version, ec)
+    tag = VERSION_LABELS.get(version, "自定义")
+    suffix = "，推荐" if version == DEFAULT_VERSION else ""
+    return f"V{version} {tag}（{mods}×{mods}，约 {net_b} B/张{suffix}）"
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -639,16 +634,30 @@ class ToastBanner(ctk.CTkFrame):
         self._anim.animate_float("toast.y", -18.0, 36.0, DUR_EXIT, _ease_in_cubic, set_y, on_done=hide)
 
 
-class CustomChunkDialog(ctk.CTkToplevel):
-    """Inline-validated chunk-size dialog (never spawns a secondary error popup)."""
+class _PixelExactQRImage(ctk.CTkImage):
+    """CTkImage wrapper that draws exact 1:1 physical pixels without BICUBIC/LANCZOS resampling."""
 
-    def __init__(self, parent, current_value: int, on_confirm):
+    def __init__(self, pil_image: Image.Image, logical_size: tuple[int, int]):
+        super().__init__(light_image=pil_image, dark_image=pil_image, size=logical_size)
+        self._exact_photo: ImageTk.PhotoImage | None = None
+
+    def create_scaled_photo_image(self, widget_scaling: float, appearance_mode: str) -> ImageTk.PhotoImage:
+        if self._exact_photo is None:
+            self._exact_photo = ImageTk.PhotoImage(self._light_image)
+        return self._exact_photo
+
+
+class CustomVersionDialog(ctk.CTkToplevel):
+    """Inline-validated QR Version dialog (10-35, never spawns a secondary error popup)."""
+
+    def __init__(self, parent, current_value: int, ec_level: str, on_confirm):
         super().__init__(parent)
-        self.title("自定义每张二维码容量")
+        self.title("自定义目标二维码版本")
         self.configure(fg_color=COLOR_BG)
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
+        self._ec_level = ec_level
         self._on_confirm = on_confirm
 
         card = ctk.CTkFrame(self, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_CARD_BORDER, corner_radius=12)
@@ -656,7 +665,7 @@ class CustomChunkDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             card,
-            text=f"输入 {CHUNK_SIZE_MIN}–{CHUNK_SIZE_MAX} 字节",
+            text=f"输入 {VERSION_MIN}–{VERSION_MAX} 之间的 QR Version",
             font=ctk.CTkFont(family=UI_FONT_FAMILY, size=14, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
             anchor="w",
@@ -664,7 +673,7 @@ class CustomChunkDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             card,
-            text="数值越小越容易扫描，但生成的二维码张数越多。",
+            text="数值越大单张容量越高、所需二维码越少，但模块更密。",
             font=ctk.CTkFont(family=UI_FONT_FAMILY, size=12),
             text_color=COLOR_TEXT_MUTED,
             anchor="w",
@@ -723,7 +732,7 @@ class CustomChunkDialog(ctk.CTkToplevel):
 
         # Center over parent window
         self.update_idletasks()
-        w, h = 340, 210
+        w, h = 360, 215
         px = parent.winfo_rootx() + (parent.winfo_width() - w) // 2
         py = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
         self.geometry(f"{w}x{h}+{max(0, px)}+{max(0, py)}")
@@ -736,16 +745,18 @@ class CustomChunkDialog(ctk.CTkToplevel):
             val = int(raw)
         except ValueError:
             val = -1
-        if CHUNK_SIZE_MIN <= val <= CHUNK_SIZE_MAX:
+        if VERSION_MIN <= val <= VERSION_MAX:
+            mods = 17 + 4 * val
+            net_b = core.net_bytes_per_qr(val, self._ec_level)
             self._hint.configure(
-                text=f"约 {val // 3} 个中文字符 / {val} 个英文字符每张",
+                text=f"V{val}-{self._ec_level}：{mods}×{mods} 模块 · 单张约 {net_b} B 净载荷",
                 text_color=COLOR_TEXT_SECONDARY,
             )
             self._entry.configure(border_color=COLOR_ACCENT)
             self._ok_btn.configure(state="normal")
             return val
         self._hint.configure(
-            text=f"请输入 {CHUNK_SIZE_MIN}–{CHUNK_SIZE_MAX} 之间的整数",
+            text=f"请输入 {VERSION_MIN}–{VERSION_MAX} 之间的整数",
             text_color=COLOR_ERROR_TEXT,
         )
         self._entry.configure(border_color=COLOR_ERROR)
@@ -758,6 +769,120 @@ class CustomChunkDialog(ctk.CTkToplevel):
             return
         self.destroy()
         self._on_confirm(val)
+
+
+class DS4608GuideDialog(ctk.CTkToplevel):
+    """Non-blocking dialog showing official Zebra DS4608 setup barcodes."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("Zebra DS4608 扫码枪优化引导（可选）")
+        self.configure(fg_color=COLOR_BG)
+        self.resizable(True, True)
+        self.transient(parent)
+        self._photo_refs: list[ctk.CTkImage] = []
+
+        scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=14, pady=14)
+
+        intro = ctk.CTkFrame(scroll, fg_color=COLOR_ACCENT_SOFT, border_width=1, border_color=COLOR_ACCENT_BORDER, corner_radius=10)
+        intro.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(
+            intro,
+            text=(
+                "以下设置条码均摘自官方手册 reference/ds4608-prg-en.pdf，均为一次性硬件参数写入；\n"
+                "不改出厂设置也可直接使用 QRD2（接收端已自带大小写自动纠偏）。"
+            ),
+            font=ctk.CTkFont(family=UI_FONT_FAMILY, size=12),
+            text_color=COLOR_ACCENT_TEXT,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=10)
+
+        items = [
+            (
+                "1. 推荐提速：USB 轮询间隔设为 2 msec（约 1.5 倍速，兼顾稳定性）",
+                "出厂默认 3 msec；改为 2 msec 可显著缩短长码输入耗时。\n"
+                "注意：实测 1 msec 在 Windows 浏览器输入框下处理 1,400+ 字符长码时易引发 Shift 修饰键串位或重复键，故不建议对浏览器使用 1 msec。",
+                "usb_polling_2ms.png",
+                "p.73 · USB Polling Interval = 2 msec",
+            ),
+            (
+                "1b. 恢复出厂稳定默认值：3 msec（零误码保障）",
+                "若在 2 msec 下仍偶发 CRC20 校验拦截，请扫此条码恢复出厂默认 3 msec。",
+                "usb_polling_3ms_default.png",
+                "p.73 · *3 msec (Factory Default)",
+            ),
+            (
+                "2. 屏幕反光/高密优化：Mobile Phone/Display Mode 增强",
+                "提升笔记本反光屏、高分屏的首次识读率（Hand-held 与 Hands-free 双模式增强）。",
+                "mobile_display_enhanced.png",
+                "p.173 · Enhanced in Both Modes (3)",
+            ),
+            (
+                "3. 可选防大写锁：USB Caps Lock Override (Enable)",
+                "开启后即使键盘误按 Caps Lock，扫码枪也保持原始大小写输出。",
+                "caps_lock_override.png",
+                "p.70 · Override Caps Lock Key (Enable)",
+            ),
+        ]
+
+        for title_text, desc_text, fname, ref_text in items:
+            card = ctk.CTkFrame(scroll, fg_color=COLOR_CARD, border_width=1, border_color=COLOR_CARD_BORDER, corner_radius=10)
+            card.pack(fill="x", pady=(0, 10))
+            ctk.CTkLabel(
+                card,
+                text=title_text,
+                font=ctk.CTkFont(family=UI_FONT_FAMILY, size=13, weight="bold"),
+                text_color=COLOR_TEXT_PRIMARY,
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=(12, 2))
+            ctk.CTkLabel(
+                card,
+                text=desc_text,
+                font=ctk.CTkFont(family=UI_FONT_FAMILY, size=12),
+                text_color=COLOR_TEXT_SECONDARY,
+                justify="left",
+                anchor="w",
+                wraplength=520,
+            ).pack(fill="x", padx=14, pady=(0, 8))
+
+            img_path = DS4608_ASSETS_DIR / fname
+            if img_path.is_file():
+                pil_img = Image.open(img_path).convert("RGB")
+                disp_w = min(360, pil_img.width)
+                disp_h = max(48, round(pil_img.height * (disp_w / pil_img.width)))
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(disp_w, disp_h))
+                self._photo_refs.append(ctk_img)
+                stage = ctk.CTkFrame(card, fg_color="#FFFFFF", corner_radius=8, border_width=1, border_color=COLOR_INSET_BORDER)
+                stage.pack(padx=14, pady=(0, 6))
+                ctk.CTkLabel(stage, image=ctk_img, text="", fg_color="#FFFFFF").pack(padx=12, pady=8)
+
+            ctk.CTkLabel(
+                card,
+                text=ref_text,
+                font=ctk.CTkFont(family=MONO_FONT_FAMILY, size=11),
+                text_color=COLOR_TEXT_MUTED,
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=(0, 10))
+
+        ctk.CTkButton(
+            scroll,
+            text="关闭",
+            width=96,
+            height=34,
+            corner_radius=8,
+            font=ctk.CTkFont(family=UI_FONT_FAMILY, size=12, weight="bold"),
+            command=self.destroy,
+            **PRIMARY_BTN,
+        ).pack(pady=(4, 6))
+
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.update_idletasks()
+        w, h = 620, min(720, max(520, int(parent.winfo_screenheight() * 0.78)))
+        px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+        py = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+        self.geometry(f"{w}x{h}+{px}+{py}")
 
 
 def _draw_qr_placeholder(bg_hex: str, fg_hex: str, accent_hex: str, size: int = 180) -> Image.Image:
@@ -838,11 +963,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self._preview_is_white = False
 
         # Settings (edited through the menu bar or quick settings popup)
-        self.chunk_size = tk.IntVar(value=core.DEFAULT_CHUNK_SIZE)
+        self.target_version = tk.IntVar(value=DEFAULT_VERSION)
         self.ec_level = tk.StringVar(value=DEFAULT_EC)
         self.compress_mode = tk.StringVar(value=DEFAULT_COMPRESS)
-        self.text_format = tk.StringVar(value=DEFAULT_TEXT_FORMAT)
-        self.newline = tk.StringVar(value=core.DEFAULT_NEWLINE)
         self.preview_size = tk.IntVar(value=PREVIEW_AUTO)
         self.appearance_mode = tk.StringVar(value=DEFAULT_APPEARANCE)
         self._last_fit = 0
@@ -923,16 +1046,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return
-        if isinstance(data.get("chunk_size"), int) and CHUNK_SIZE_MIN <= data["chunk_size"] <= CHUNK_SIZE_MAX:
-            self.chunk_size.set(data["chunk_size"])
+        if isinstance(data.get("target_version"), int) and VERSION_MIN <= data["target_version"] <= VERSION_MAX:
+            self.target_version.set(data["target_version"])
         if data.get("ec_level") in core.EC_LEVELS:
             self.ec_level.set(data["ec_level"])
         if data.get("compress_mode") in core.COMPRESS_MODES:
             self.compress_mode.set(data["compress_mode"])
-        if data.get("text_format") in ("plain", "qrd1"):
-            self.text_format.set(data["text_format"])
-        if data.get("newline") in core.NEWLINES:
-            self.newline.set(data["newline"])
         if data.get("preview_size") in (PREVIEW_AUTO, 300, 450, 600):
             self.preview_size.set(data["preview_size"])
         if data.get("appearance_mode") in ("system", "light", "dark"):
@@ -946,11 +1065,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
-                "chunk_size": int(self.chunk_size.get()),
+                "target_version": int(self.target_version.get()),
                 "ec_level": self.ec_level.get(),
                 "compress_mode": self.compress_mode.get(),
-                "text_format": self.text_format.get(),
-                "newline": self.newline.get(),
                 "preview_size": int(self.preview_size.get()),
                 "appearance_mode": self.appearance_mode.get(),
             }
@@ -961,37 +1078,17 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     # ---------------------------------------------------------------- menu
     def _populate_settings_menu(self, menu: tk.Menu):
         """Populate either the main 设置 menu or the bottom quick-settings popup."""
-        format_menu = tk.Menu(menu, tearoff=0)
-        for value, label in TEXT_FORMAT_CHOICES:
-            format_menu.add_radiobutton(
-                label=_recommended(label, value == DEFAULT_TEXT_FORMAT),
-                variable=self.text_format,
-                value=value,
+        ver_menu = tk.Menu(menu, tearoff=0)
+        for ver in VERSION_CHOICES:
+            ver_menu.add_radiobutton(
+                label=_version_menu_label(ver, DEFAULT_EC),
+                variable=self.target_version,
+                value=ver,
                 command=lambda: self._on_settings_changed(regenerate=True),
             )
-        menu.add_cascade(label="文本编码方式", menu=format_menu)
-
-        newline_menu = tk.Menu(menu, tearoff=0)
-        for value, label in NEWLINE_CHOICES:
-            newline_menu.add_radiobutton(
-                label=_recommended(label, value == core.DEFAULT_NEWLINE),
-                variable=self.newline,
-                value=value,
-                command=lambda: self._on_settings_changed(regenerate=True),
-            )
-        menu.add_cascade(label="换行符（仅纯文本生效）", menu=newline_menu)
-
-        chunk_menu = tk.Menu(menu, tearoff=0)
-        for size in CHUNK_SIZE_CHOICES:
-            chunk_menu.add_radiobutton(
-                label=_chunk_menu_label(size),
-                variable=self.chunk_size,
-                value=size,
-                command=lambda: self._on_settings_changed(regenerate=True),
-            )
-        chunk_menu.add_separator()
-        chunk_menu.add_command(label="自定义…", command=self._custom_chunk_size)
-        menu.add_cascade(label="每张二维码容量", menu=chunk_menu)
+        ver_menu.add_separator()
+        ver_menu.add_command(label="自定义版本…", command=self._custom_target_version)
+        menu.add_cascade(label="二维码密度（Version）", menu=ver_menu)
 
         ec_menu = tk.Menu(menu, tearoff=0)
         for value, label in EC_CHOICES:
@@ -1011,8 +1108,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 value=value,
                 command=lambda: self._on_settings_changed(regenerate=True),
             )
-        menu.add_cascade(label="压缩（仅文件 / QRD1 生效）", menu=compress_menu)
+        menu.add_cascade(label="压缩", menu=compress_menu)
         menu.add_separator()
+        menu.add_command(label="扫码枪优化引导…", command=self._open_ds4608_guide)
         menu.add_command(label="恢复推荐设置", command=self._reset_settings)
 
     def _build_menu(self):
@@ -1077,18 +1175,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.config(menu=menubar)
 
     def _sync_menu_states(self):
-        """Disable settings options that do not apply to the current mode."""
-        is_qrd1 = self.selected_file is not None or self.text_format.get() == "qrd1"
-        newline_state = "disabled" if is_qrd1 else "normal"
-        compress_state = "normal" if is_qrd1 else "disabled"
-        for m in (getattr(self, "_settings_menu", None), getattr(self, "_quick_settings_menu", None)):
-            if m is None:
-                continue
-            try:
-                m.entryconfigure("换行符（仅纯文本生效）", state=newline_state)
-                m.entryconfigure("压缩（仅文件 / QRD1 生效）", state=compress_state)
-            except tk.TclError:
-                pass
+        """Enable file actions only when there is a batch to copy or save."""
         if hasattr(self, "_file_menu"):
             has_batch = "normal" if self.batch is not None else "disabled"
             try:
@@ -1130,69 +1217,59 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if regenerate and self._has_input():
             self.on_generate(silent_toast="settings")
 
-    def _custom_chunk_size(self):
+    def _custom_target_version(self):
         def apply_val(value: int):
-            self.chunk_size.set(value)
+            self.target_version.set(value)
             self._on_settings_changed(regenerate=True)
 
-        CustomChunkDialog(self, int(self.chunk_size.get()), apply_val)
+        CustomVersionDialog(self, int(self.target_version.get()), self.ec_level.get(), apply_val)
+
+    def _open_ds4608_guide(self):
+        DS4608GuideDialog(self)
 
     def _reset_settings(self):
         prev = (
-            int(self.chunk_size.get()),
+            int(self.target_version.get()),
             self.ec_level.get(),
             self.compress_mode.get(),
-            self.text_format.get(),
-            self.newline.get(),
             int(self.preview_size.get()),
         )
         defaults = (
-            core.DEFAULT_CHUNK_SIZE,
+            DEFAULT_VERSION,
             DEFAULT_EC,
             DEFAULT_COMPRESS,
-            DEFAULT_TEXT_FORMAT,
-            core.DEFAULT_NEWLINE,
             PREVIEW_AUTO,
         )
         if prev == defaults:
             self.toast.show("当前已是推荐设置", kind="info")
             return
 
-        self.chunk_size.set(defaults[0])
+        self.target_version.set(defaults[0])
         self.ec_level.set(defaults[1])
         self.compress_mode.set(defaults[2])
-        self.text_format.set(defaults[3])
-        self.newline.set(defaults[4])
-        self.preview_size.set(defaults[5])
+        self.preview_size.set(defaults[3])
         self._on_settings_changed(regenerate=bool(self.batch))
         self._render_current()
 
         def undo_reset():
-            self.chunk_size.set(prev[0])
+            self.target_version.set(prev[0])
             self.ec_level.set(prev[1])
             self.compress_mode.set(prev[2])
-            self.text_format.set(prev[3])
-            self.newline.set(prev[4])
-            self.preview_size.set(prev[5])
+            self.preview_size.set(prev[3])
             self._on_settings_changed(regenerate=bool(self.batch))
             self._render_current()
 
         self.toast.show("已恢复推荐设置", kind="info", action_label="撤销", action_callback=undo_reset)
 
     def _update_settings_summary(self):
-        if self.selected_file is not None or self.text_format.get() == "qrd1":
-            parts = [
-                "QRD1",
-                f"{self.chunk_size.get()} 字节/张",
-                f"纠错 {self.ec_level.get()}",
-                f"压缩 {COMPRESS_LABELS[self.compress_mode.get()]}",
-            ]
-        else:
-            parts = [
-                f"{TEXT_FORMAT_LABELS['plain']} ({NEWLINE_LABELS[self.newline.get()]})",
-                f"{self.chunk_size.get()} 字节/张",
-                f"纠错 {self.ec_level.get()}",
-            ]
+        ver = int(self.target_version.get())
+        ec = self.ec_level.get()
+        net_b = core.net_bytes_per_qr(ver, ec)
+        parts = [
+            "QRD2",
+            f"V{ver}-{ec} (~{net_b} B/张)",
+            f"压缩 {COMPRESS_LABELS[self.compress_mode.get()]}",
+        ]
         self.settings_summary.configure(text=" · ".join(parts) + "  ▾")
 
     def _text_undo(self):
@@ -1408,7 +1485,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         self.file_badge = ctk.CTkLabel(
             file_inner,
-            text="FILE · QRD1",
+            text="FILE · QRD2",
             font=self.badge_font,
             text_color=COLOR_ACCENT_TEXT,
             fg_color=COLOR_ACCENT_SOFT,
@@ -1456,12 +1533,12 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.file_warn_label.pack(side="left", padx=(12, 10), pady=8)
         self.file_warn_action = ctk.CTkButton(
             self.file_warn_bar,
-            text="切换为 1000 字节",
+            text="切换为 V28 高密",
             height=26,
             width=118,
             corner_radius=7,
             font=self.btn_bold_font,
-            command=self._apply_large_file_chunk,
+            command=self._apply_large_file_density,
             **WARN_OUTLINE,
         )
         self.file_warn_action.pack(side="right", padx=(0, 10), pady=8)
@@ -1481,7 +1558,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         self.switch_to_text_btn = ctk.CTkButton(
             file_actions,
-            text="改为纯文本编辑",
+            text="改为文本编辑",
             width=116,
             height=30,
             corner_radius=8,
@@ -1512,7 +1589,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         )
         ctk.CTkLabel(
             self._drop_banner,
-            text="松开鼠标，立即生成文件二维码（QRD1 · 最大 200 KB）",
+            text="松开鼠标，立即生成文件二维码（QRD2 · 最大 200 KB）",
             font=self.btn_bold_font,
             text_color=COLOR_ACCENT_TEXT,
             padx=18,
@@ -1656,7 +1733,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         ).pack(pady=(0, 4))
         ctk.CTkLabel(
             self.empty_guide,
-            text="纯文本可直接用扫码枪扫入记事本 · 文件自动按 QRD1 编码",
+            text="文本和文件都按 QRD2 编码 · 用网页接收端还原",
             font=self.hint_font,
             text_color=COLOR_TEXT_MUTED,
             wraplength=300,
@@ -1666,6 +1743,13 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.preview_label = ctk.CTkLabel(
             self.preview_well,
             text="",
+            fg_color="transparent",
+        )
+        self.preview_caption_label = ctk.CTkLabel(
+            self.preview_well,
+            text="",
+            font=ctk.CTkFont(family=MONO_FONT_FAMILY, size=12),
+            text_color="#334155",
             fg_color="transparent",
         )
         self.preview_well.bind("<Configure>", self._on_preview_resize)
@@ -1777,6 +1861,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
     def _show_empty_preview(self, animate: bool = True):
         self.preview_well.grid_configure(pady=(14, 16))
         self.preview_label.grid_forget()
+        self.preview_caption_label.grid_forget()
         self.empty_guide.grid(row=0, column=0, padx=18, pady=18)
 
         if animate and self._preview_is_white:
@@ -1853,7 +1938,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         if self.selected_file is not None:
             try:
                 size = self.selected_file.stat().st_size
-                est_codes = max(1, math.ceil((size * 4 / 3) / max(1, int(self.chunk_size.get()))))
+                est_codes = core.estimate_qr_count(size, int(self.target_version.get()), self.ec_level.get())
                 self.char_count.configure(text=f"{_format_bytes(size)} · 约 {est_codes} 张")
             except OSError:
                 self.char_count.configure(text="文件")
@@ -1868,16 +1953,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             return
 
         byte_len = len(content.encode("utf-8"))
-        chunk_size = max(1, int(self.chunk_size.get()))
-        if self.text_format.get() == "plain":
-            est_codes = max(1, math.ceil(byte_len / chunk_size))
-            self.char_count.configure(text=f"{n_chars:,} 字符 · {est_codes} 张")
-            if self._last_est_codes > 0 and est_codes != self._last_est_codes:
-                self._pulse_pill_border()
-            self._last_est_codes = est_codes
-        else:
-            self.char_count.configure(text=f"{n_chars:,} 字符 · {_format_bytes(byte_len)}")
-            self._last_est_codes = 0
+        self.char_count.configure(text=f"{n_chars:,} 字符 · {_format_bytes(byte_len)}")
+        self._last_est_codes = 0
 
     def _cancel_auto_gen(self):
         if self._auto_gen_job is not None:
@@ -2026,8 +2103,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
 
         detected = _detect_readable_text(raw)
         if detected is None:
-            # Smart fallback: binary file seamlessly switches to QRD1 file transfer instead of an error dialog
-            if self.select_upload_file(path, announce_override="检测到非文本文件，已自动切换为文件传输（QRD1）"):
+            # Smart fallback: binary file seamlessly switches to QRD2 file transfer instead of an error dialog
+            if self.select_upload_file(path, announce_override="检测到非文本文件，已自动切换为文件传输（QRD2）"):
                 return
             return
 
@@ -2141,20 +2218,21 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.file_name_label.configure(text=self.selected_file.name)
 
         if self.batch is not None and self.batch.kind == "F" and self.batch.filename == self.selected_file.name:
-            comp_tag = "QRD1 压缩" if self.batch.flag == "D" else "QRD1 原样"
+            comp_tag = "QRD2 Brotli" if self.batch.flag == "B" else "QRD2 原样"
             self.file_meta_label.configure(text=f"{_format_bytes(size)} · 共 {self.batch.total} 张 · {comp_tag}")
         else:
-            self.file_meta_label.configure(text=f"{_format_bytes(size)} · 即将按 QRD1 编码")
+            self.file_meta_label.configure(text=f"{_format_bytes(size)} · 即将按 QRD2 编码")
 
         # Show inline optimization hint for large files (40–200 KB) instead of blocking askyesno popup
         if size > core.WARN_FILE_BYTES:
-            chunk = int(self.chunk_size.get())
-            est = self.batch.total if (self.batch and self.batch.kind == "F") else max(1, math.ceil((size * 4 / 3) / max(1, chunk)))
+            ver = int(self.target_version.get())
+            ec = self.ec_level.get()
+            est = self.batch.total if (self.batch and self.batch.kind == "F") else core.estimate_qr_count(size, ver, ec)
             self.file_warn_label.configure(
                 text=f"文件较大（{_format_bytes(size)}，共 {est} 张），扫码较耗时"
-                + ("，建议提高单张容量" if chunk < 1000 else "")
+                + ("，建议提升目标密度至 V28" if ver < 28 else "")
             )
-            if chunk < 1000:
+            if ver < 28:
                 if not self.file_warn_action.winfo_ismapped():
                     self.file_warn_action.pack(side="right", padx=(0, 10), pady=8)
             else:
@@ -2164,15 +2242,15 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         else:
             self.file_warn_bar.pack_forget()
 
-        # Offer one-click switch to plain-text editing if the file is readable UTF-8/GBK text
+        # Offer one-click switch to text editing if the file is readable UTF-8/GBK text
         if self._selected_file_text_info is not None:
             if not self.switch_to_text_btn.winfo_ismapped():
                 self.switch_to_text_btn.pack(side="left", padx=4)
         else:
             self.switch_to_text_btn.pack_forget()
 
-    def _apply_large_file_chunk(self):
-        self.chunk_size.set(1000)
+    def _apply_large_file_density(self):
+        self.target_version.set(28)
         self._on_settings_changed(regenerate=True)
 
     def _convert_file_to_text_mode(self):
@@ -2185,11 +2263,11 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.text.insert("1.0", content)
         self._on_text_change(schedule_auto=False)
         self.on_generate(silent_toast="none")
-        note = f"已切换为纯文本编辑（{fname} · {enc_label}）" if enc_label != "UTF-8" else f"已将 {fname} 转为纯文本编辑"
+        note = f"已切换为文本编辑（{fname} · {enc_label}）" if enc_label != "UTF-8" else f"已将 {fname} 转为文本编辑"
         self.toast.show(note, kind="success")
 
     def select_upload_file(self, path: Path, announce_override: str | None = None):
-        """Use path as the file to encode (QRD1 protocol), after size checks. Returns True if accepted."""
+        """Use path as the file to encode (QRD2 protocol), after size checks. Returns True if accepted."""
         path = Path(path)
         try:
             raw = path.read_bytes()
@@ -2310,10 +2388,8 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
                 return
 
         compress = self.compress_mode.get()
-        chunk_size = int(self.chunk_size.get())
+        target_version = int(self.target_version.get())
         ec_level = self.ec_level.get()
-        text_fmt = self.text_format.get()
-        newline = self.newline.get()
 
         self._gen_seq += 1
         seq = self._gen_seq
@@ -2321,13 +2397,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         def compute():
             if selected_file is not None:
                 return core.generate_file_batch(
-                    selected_file, chunk_size=chunk_size, ec_level=ec_level, compress=compress
+                    selected_file, target_version=target_version, ec_level=ec_level, compress=compress
                 )
-            if text_fmt == "plain":
-                return core.generate_plain_text_batch(
-                    content, chunk_size=chunk_size, ec_level=ec_level, newline=newline
-                )
-            return core.generate_batch(content, chunk_size=chunk_size, ec_level=ec_level, compress=compress)
+            return core.generate_batch(content, target_version=target_version, ec_level=ec_level, compress=compress)
 
         # Estimate workload size; run large payloads on a worker thread so UI stays 60fps.
         # In withdrawn/unittest state, always run synchronously for deterministic assertions.
@@ -2401,7 +2473,7 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         """Largest square (in CTk logical px) that fits the preview area."""
         scaling = ScalingTracker.get_widget_scaling(self.preview_well)
         w = self.preview_well.winfo_width() / scaling
-        h = self.preview_well.winfo_height() / scaling
+        h = (self.preview_well.winfo_height() / scaling) - 26
         return max(120, int(min(w, h)) - 2 * PREVIEW_PAD)
 
     def _on_preview_resize(self, event=None):
@@ -2424,20 +2496,28 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         # 40ms debounce prevents repetitive PIL resizes while dragging window borders
         self._resize_job = self.after(40, do_resize)
 
-    def _get_cached_ctk_image(self, batch: core.QRBatch, idx: int, size: int) -> ctk.CTkImage:
-        key = (batch.session, idx, size)
+    def _get_cached_ctk_image(
+        self, batch: core.QRBatch, idx: int, size: int, scaling: float | None = None
+    ) -> tuple[_PixelExactQRImage, int]:
+        if scaling is None:
+            scaling = ScalingTracker.get_widget_scaling(self.preview_well)
+        target_phys = max(120, round(size * scaling))
+        matrix = batch.qr_matrices[idx]
+        total_mods = len(matrix) + 8  # border=4 on both sides
+        k = max(2, target_phys // total_mods) if target_phys >= total_mods * 2 else 1
+
+        key = (batch.session, idx, k, round(scaling, 3))
         cached = self._image_cache.get(key)
         if cached is not None:
-            return cached
-        img = batch.images[idx]
-        scale = min(size / img.width, size / img.height)
-        disp = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
-        ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=disp)
-        # Keep cache bounded
+            return cached, k
+
+        pil_img = core.render_matrix_image(matrix, box_size=k, border=4)
+        disp = (max(1, round(pil_img.width / scaling)), max(1, round(pil_img.height / scaling)))
+        ctk_img = _PixelExactQRImage(pil_img, logical_size=disp)
         if len(self._image_cache) > 64:
             self._image_cache.clear()
         self._image_cache[key] = ctk_img
-        return ctk_img
+        return ctk_img, k
 
     def _render_current(self, is_new_batch: bool = False, nav_delta: int = 0, notify_clamp: bool = False):
         batch = self.batch
@@ -2450,7 +2530,9 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
         self.preview_well.grid_configure(pady=(14, 12))
         self.empty_guide.grid_forget()
         if not self.preview_label.winfo_ismapped():
-            self.preview_label.grid(row=0, column=0, padx=16, pady=16)
+            self.preview_label.grid(row=0, column=0, padx=16, pady=(14, 4))
+        if not self.preview_caption_label.winfo_ismapped():
+            self.preview_caption_label.grid(row=1, column=0, padx=16, pady=(0, 10))
 
         if multi:
             self.progress_bar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
@@ -2493,19 +2575,23 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             if notify_clamp and size < chosen:
                 self.toast.show(f"当前窗口空间有限，已自动适配至 {size} px", kind="info", duration_ms=2600)
 
-        ctk_img = self._get_cached_ctk_image(batch, idx, size)
+        scaling = ScalingTracker.get_widget_scaling(self.preview_well)
+        ctk_img, px_per_mod = self._get_cached_ctk_image(batch, idx, size, scaling=scaling)
         self.preview_label.configure(image=ctk_img, text="", fg_color="#FFFFFF")
         self.preview_label.image = ctk_img
 
+        ver_actual = (len(batch.qr_matrices[idx]) - 17) // 4
+        self.preview_caption_label.configure(
+            text=f"{batch.session} · {idx + 1}/{batch.total} · V{ver_actual}-{batch.ec_level} · {px_per_mod}px/mod"
+        )
+
         # Unified batch badge format (#session · mode)
-        if batch.flag == "R":
-            mode_tag = "纯文本"
-        elif batch.kind == "F":
+        if batch.kind == "F":
             mode_tag = "文件传输"
-        elif batch.flag == "D":
-            mode_tag = "QRD1 压缩"
+        elif batch.flag == "B":
+            mode_tag = "QRD2 Brotli"
         else:
-            mode_tag = "QRD1 原样"
+            mode_tag = "QRD2 原样"
         self.batch_badge.configure(text=f"#{batch.session} · {mode_tag}")
 
         # Always keep progress_bar value accurate (even when hidden for single-page batches)
@@ -2538,17 +2624,14 @@ class App(ctk.CTk, TkinterDnD.DnDWrapper):
             )
 
         # Self-explanatory metadata & scanner guidance
-        if batch.flag == "R":
-            base = f"共 {batch.total} 张 · {_format_bytes(batch.original_bytes)} · 扫码枪可直接扫入记事本（请切换英文输入法）"
-        else:
-            ratio = batch.payload_bytes / batch.original_bytes if batch.original_bytes else 0
-            size_info = (
-                f"{_format_bytes(batch.original_bytes)} → {_format_bytes(batch.payload_bytes)} ({ratio:.0%})"
-                if batch.flag == "D"
-                else f"{_format_bytes(batch.original_bytes)} · 未压缩"
-            )
-            prefix = f"{batch.filename} · " if batch.kind == "F" else ""
-            base = f"共 {batch.total} 张 · {prefix}{size_info} · 请用配套网页接收端扫描还原"
+        ratio = batch.payload_bytes / batch.original_bytes if batch.original_bytes else 0
+        size_info = (
+            f"{_format_bytes(batch.original_bytes)} → {_format_bytes(batch.payload_bytes)} ({ratio:.0%})"
+            if batch.flag in ("B", "D")
+            else f"{_format_bytes(batch.original_bytes)} · 未压缩"
+        )
+        prefix = f"{batch.filename} · " if batch.kind == "F" else ""
+        base = f"共 {batch.total} 张 · {prefix}{size_info} · 请用配套网页接收端扫描还原"
 
         if multi:
             meta = f"{base}\nEnter / 空格 / ← → / 滚轮翻页 · Ctrl+S 保存"

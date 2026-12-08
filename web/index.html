@@ -15,7 +15,7 @@
     <header class="page-header">
       <div class="header-copy">
         <h1>二维码接收还原工具</h1>
-        <p class="subtitle">配合生成端使用，用扫码枪逐张扫描 QRD1 二维码，本地自动拼接还原</p>
+        <p class="subtitle">配合生成端使用，用扫码枪逐张扫描 QRD2 二维码，本地自动校验拼接还原</p>
       </div>
       <div class="theme-switch" id="theme-switch" role="radiogroup" aria-label="外观主题">
         <span class="theme-thumb" id="theme-thumb" aria-hidden="true"></span>
@@ -38,7 +38,7 @@
 
         <div class="scan-input-wrap" id="scan-input-wrap">
           <input id="scan-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                 placeholder="保持此处就绪，直接用扫码枪扫描（或粘贴 QRD1 文本）…" />
+                 placeholder="保持此处就绪，直接用扫码枪扫描（或粘贴 QRD2 文本）…" />
         </div>
 
         <!-- Collapsible inline diagnostic / contextual feedback -->
@@ -178,6 +178,7 @@
     </div>
   </div>
 
+  <script src="brotli.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

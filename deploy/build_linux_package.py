@@ -23,6 +23,7 @@ TOP = "qr-receiver-web-linux"
 FILES = [
     (ROOT / "web" / "index.html", "html/index.html", False),
     (ROOT / "web" / "style.css", "html/style.css", False),
+    (ROOT / "web" / "brotli.js", "html/brotli.js", False),
     (ROOT / "web" / "app.js", "html/app.js", False),
     (ROOT / "deploy" / "linux" / "install.sh", "install.sh", True),
     (ROOT / "deploy" / "linux" / "uninstall.sh", "uninstall.sh", True),

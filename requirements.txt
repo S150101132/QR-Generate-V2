@@ -2,3 +2,4 @@ qrcode[pil]
 pillow
 customtkinter
 tkinterdnd2
+brotli

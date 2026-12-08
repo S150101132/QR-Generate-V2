@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI wrapper around qrgen.core: compress text into scannable QR codes."""
+"""CLI wrapper around qrgen.core: compress text into scannable QRD2 QR codes."""
 
 import argparse
 import sys
@@ -28,27 +28,22 @@ def read_input(args: argparse.Namespace) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compress text into one or more scannable QR codes.")
+    parser = argparse.ArgumentParser(description="Compress text into one or more QRD2 Alphanumeric QR codes.")
     parser.add_argument("text", nargs="?", help="Text to encode (omit to use -f/-c/stdin).")
     parser.add_argument("-f", "--file", help="Read input text from a file.")
     parser.add_argument("-c", "--clipboard", action="store_true", help="Read input text from the system clipboard.")
     parser.add_argument("-o", "--outdir", default="output", help="Directory to write QR images/PDF into.")
     parser.add_argument(
-        "--chunk-size", type=int, default=core.DEFAULT_CHUNK_SIZE,
-        help=f"Base64 characters per QR code (default {core.DEFAULT_CHUNK_SIZE}).",
+        "--version", type=int, default=core.DEFAULT_VERSION,
+        help=(
+            f"Target QR Version ({core.VERSION_MIN}-{core.VERSION_MAX}, "
+            f"default {core.DEFAULT_VERSION} = ~{core.net_bytes_per_qr(core.DEFAULT_VERSION, core.DEFAULT_EC)} B/QR at EC-{core.DEFAULT_EC})."
+        ),
     )
-    parser.add_argument(
-        "--format", choices=["plain", "qrd1"], default="plain",
-        help="plain (default): raw text, scannable straight into Notepad; qrd1: compressed protocol for web/index.html.",
-    )
-    parser.add_argument(
-        "--newline", choices=list(core.NEWLINES), default=core.DEFAULT_NEWLINE,
-        help="Line endings for --format plain (default cr: typed as Enter once the scanner's Function Key Mapping is enabled).",
-    )
-    parser.add_argument("--ec", choices=list(core.EC_LEVELS), default="M", help="Error correction level (default M).")
+    parser.add_argument("--ec", choices=list(core.EC_LEVELS), default=core.DEFAULT_EC, help=f"Error correction level (default {core.DEFAULT_EC}).")
     parser.add_argument(
         "--compress", choices=list(core.COMPRESS_MODES), default="auto",
-        help="Compression mode: auto (default, only if smaller), on, or off.",
+        help="Compression mode: auto (default, Brotli-11 if smaller), on, or off.",
     )
     parser.add_argument("--box-size", type=int, default=8, help="Pixel size per QR module (default 8).")
     parser.add_argument("--border", type=int, default=4, help="Quiet-zone border in modules (default 4).")
@@ -56,20 +51,14 @@ def main() -> None:
     args = parser.parse_args()
 
     text = read_input(args)
-    if args.format == "plain":
-        batch = core.generate_plain_text_batch(
-            text, chunk_size=args.chunk_size, ec_level=args.ec, box_size=args.box_size, border=args.border,
-            newline=args.newline,
-        )
-    else:
-        batch = core.generate_batch(
-            text,
-            chunk_size=args.chunk_size,
-            ec_level=args.ec,
-            box_size=args.box_size,
-            border=args.border,
-            compress=args.compress,
-        )
+    batch = core.generate_batch(
+        text,
+        target_version=args.version,
+        ec_level=args.ec,
+        box_size=args.box_size,
+        border=args.border,
+        compress=args.compress,
+    )
     outdir = core.save_batch(batch, Path(args.outdir), write_pdf=not args.no_pdf)
 
     for fname in batch.filenames:
@@ -78,9 +67,9 @@ def main() -> None:
         print(f"wrote {outdir / (batch.session + '.pdf')}")
 
     ratio = batch.payload_bytes / batch.original_bytes if batch.original_bytes else 0
-    mode = {"D": "deflate+base64", "P": "base64 only", "R": "plain text"}[batch.flag]
+    mode = {"B": "brotli+base45", "D": "deflate+base45", "P": "plain+base45"}[batch.flag]
     print(
-        f"\nsession={batch.session}  chunks={batch.total}  mode={mode}\n"
+        f"\nsession={batch.session}  chunks={batch.total}  version<=V{batch.target_version}-{batch.ec_level}  mode={mode}\n"
         f"original={batch.original_bytes}B  payload={batch.payload_bytes}B  ratio={ratio:.2%}"
     )
 

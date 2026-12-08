@@ -14,6 +14,7 @@ if errorlevel 1 goto :fail
     --collect-all PIL ^
     --collect-all qrcode ^
     --collect-all tkinterdnd2 ^
+    --collect-all brotli ^
     --icon qrgen\assets\app.ico ^
     --add-data "qrgen\assets;qrgen\assets" ^
     app_main.py
